@@ -1,6 +1,5 @@
-import { createRequire } from 'node:module';
 import { McpServer } from '@modelcontextprotocol/server';
-import { randomUUID } from "node:crypto";
+import packageJson from '../package.json' with { type: 'json' };
 
 import {
   GetFoodEntriesInputSchema,
@@ -109,8 +108,8 @@ import {
 } from './schemas.js';
 import { YazioApi, type CreateUserRecipeDto, type YazioProduct, type YazioRecipe } from './api/index.js';
 
-const require = createRequire(import.meta.url);
-const { version } = require('../package.json') as { version: string };
+const { version } = packageJson;
+const randomUUID = () => globalThis.crypto.randomUUID();
 
 const SERVER_INSTRUCTIONS = `Access to the signed-in user's Yazio nutrition and fitness data via an unofficial API.
 
@@ -166,12 +165,12 @@ function basicNutrients(perUnit: Record<string, unknown>, amount: number): Recor
 
 type ConsumedEntryLike = { product_id?: unknown; amount?: unknown; recipe_id?: unknown; portion_count?: unknown };
 
-export function createServer(client: YazioApi): McpServer {
-  return new YazioMcpServer(client).createServer();
+export function createServer(client: YazioApi, options: { instructions?: string } = {}): McpServer {
+  return new YazioMcpServer(client, options.instructions ?? SERVER_INSTRUCTIONS).createServer();
 }
 
 class YazioMcpServer {
-  constructor(private readonly client: YazioApi) {}
+  constructor(private readonly client: YazioApi, private readonly instructions: string) {}
 
   createServer(): McpServer {
     const server = new McpServer(
@@ -182,7 +181,7 @@ class YazioMcpServer {
         description: "Log and read the signed-in user's Yazio diary: food, calories, water, weight, body values and exercise (unofficial)",
         websiteUrl: 'https://github.com/fliptheweb/yazio-mcp',
       },
-      { instructions: SERVER_INSTRUCTIONS },
+      { instructions: this.instructions },
     );
     this.setupToolHandlers(server);
     this.setupResourceHandlers(server);

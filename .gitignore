@@ -87,3 +87,13 @@ mcpb-build/
 .claude/settings.local.json
 .mcpregistry_github_token
 .mcpregistry_registry_token
+
+# Private deployment configuration and secrets (public source repository only)
+.env.*
+!.env.example
+.openai/
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+.wrangler/

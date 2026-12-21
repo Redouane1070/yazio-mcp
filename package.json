@@ -34,6 +34,8 @@
   ],
   "scripts": {
     "build": "rm -rf dist && tsc --emitDeclarationOnly && npm run build:mcp && npm run build:lib",
+    "build:sites": "esbuild src/sites.ts --bundle --platform=browser --conditions=workerd --format=esm --outfile=dist/server/index.js",
+    "check:sites-public": "node scripts/check-sites-public.mjs",
     "build:mcp": "esbuild src/index.ts --bundle --platform=node --format=esm --packages=bundle --outfile=dist/index.js",
     "build:lib": "esbuild src/api/index.ts src/server.ts --bundle --splitting --platform=node --format=esm --packages=external --outbase=src --outdir=dist --chunk-names=chunks/[name]-[hash]",
     "pack:mcpb": "node scripts/pack-mcpb.cjs",

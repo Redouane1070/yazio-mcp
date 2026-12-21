@@ -43,6 +43,8 @@ export interface RequestOptions<T> {
 
 export interface YazioHttpOptions {
   fetch?: typeof fetch;
+  /** Suppress upstream response bodies and schema diagnostics in shared/hosted logs and errors. */
+  redactDiagnostics?: boolean;
   /** Sent only to API versions that check it, from MIN_USER_AGENT_GATED_VERSION on */
   userAgent?: string;
 }
@@ -67,11 +69,13 @@ export class YazioHttp {
   private pendingToken: Promise<Token> | null = null;
   private readonly credentials: Credentials;
   private readonly userAgent?: string;
+  private readonly redactDiagnostics: boolean;
 
   constructor(credentials: Credentials, options: YazioHttpOptions = {}) {
     this.credentials = credentials;
     this.fetch = options.fetch ?? globalThis.fetch;
     this.userAgent = options.userAgent;
+    this.redactDiagnostics = options.redactDiagnostics ?? false;
   }
 
   async request<T = void>(method: string, path: string, options: RequestOptions<T> = {}): Promise<T> {
@@ -90,7 +94,7 @@ export class YazioHttp {
     }
 
     if (!response.ok) {
-      throw new YazioApiError(method, path, response.status, response.statusText, await response.text());
+      throw new YazioApiError(method, path, response.status, this.redactDiagnostics ? "" : response.statusText, this.redactDiagnostics ? "" : await response.text());
     }
 
     if (!options.schema) return undefined as T;
@@ -100,7 +104,7 @@ export class YazioHttp {
     const result = options.schema.safeParse(data);
     if (result.success) return result.data;
 
-    console.error(`⚠️ ${method} ${path} returned an unexpected response shape:\n${z.prettifyError(result.error)}`);
+    if (!this.redactDiagnostics) console.error(`⚠️ ${method} ${path} returned an unexpected response shape:\n${z.prettifyError(result.error)}`);
     return data as T;
   }
 
@@ -149,11 +153,12 @@ export class YazioHttp {
     });
     if (!response.ok) {
       // Don't echo the body: it can repeat the submitted credentials
-      throw new YazioApiError('POST', '/oauth/token', response.status, response.statusText, '');
+      throw new YazioApiError('POST', '/oauth/token', response.status, this.redactDiagnostics ? '' : response.statusText, '');
     }
     const data: unknown = await response.json();
     const result = TokenResponseSchema.safeParse(data);
     if (!result.success) {
+      if (this.redactDiagnostics) throw new Error("Yazio returned an invalid token response");
       console.error(`⚠️ POST /oauth/token returned an unexpected response shape:\n${z.prettifyError(result.error)}`);
     }
     const token = (result.success ? result.data : data) as Omit<Token, 'expires_at'>;

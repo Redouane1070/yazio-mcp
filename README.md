@@ -21,6 +21,10 @@ An MCP (Model Context Protocol) server that connects Claude/Cursor to your Yazio
 - 🏃‍♂️ **Exercise & Activity** - Log exercises and the day's steps
 - 📓 **Diary Notes** - Read, write and clear daily notes and feeling tags
 
+## ChatGPT Sites (private remote plugin)
+
+Host your own single-account MCP on a private ChatGPT Site without a separate server. The adapter reuses all existing Yazio tools. See the [ChatGPT Sites deployment guide](docs/chatgpt-sites.md) for setup, security and build instructions.
+
 ## 🚀 Quick Start
 
 Add the following JSON your MCP client configuration:

@@ -91,6 +91,17 @@ export function createSitesWorker(fetchYazio?: typeof fetch) {
       // Sites sends JSON-RPC requests. Adapt its envelope to the SDK's modern
       // HTTP transport; discovery/listing does not authenticate with Yazio.
       // The factory is per request, so no password or token is persisted.
+      // Keep only a request-local, non-sensitive failure category. Never retain
+      // a response body, request URL, token, or credentials in diagnostics.
+      let upstreamFailure: string | undefined;
+      let upstreamStage: 'authentication' | 'data' | undefined;
+      let upstreamStatus: number | undefined;
+      const safeFailure = () => {
+        const detail = upstreamFailure ?? (upstreamStage && upstreamStatus !== undefined
+          ? `Last upstream ${upstreamStage} response: HTTP ${upstreamStatus}.`
+          : 'No Yazio API request completed.');
+        return `${SAFE_TOOL_ERROR} ${detail}`;
+      };
       const client = new YazioApi({
         username: method === 'tools/call' ? env.YAZIO_USERNAME! : '',
         password: method === 'tools/call' ? env.YAZIO_PASSWORD! : '',
@@ -100,7 +111,30 @@ export function createSitesWorker(fetchYazio?: typeof fetch) {
         fetch: method === 'tools/call' ? async (input, init) => {
           const outbound = new URL(input instanceof Request ? input.url : String(input));
           if (outbound.origin !== 'https://yzapi.yazio.com') throw new Error('Unexpected upstream origin');
-          return (fetchYazio ?? globalThis.fetch)(input, { ...init, redirect: 'error' });
+          upstreamStage = outbound.pathname.endsWith('/oauth/token') ? 'authentication' : 'data';
+          upstreamStatus = undefined;
+          upstreamFailure = undefined;
+          try {
+            // Do not follow redirects, so credentials never leave the allowlisted origin.
+            const options: RequestInit = { ...init, redirect: 'manual' };
+            const response = await (fetchYazio ? fetchYazio(input, options) : globalThis.fetch(input, options));
+            upstreamStatus = response.status;
+            if (!response.ok) upstreamFailure = `Yazio ${upstreamStage} endpoint returned HTTP ${response.status}.`;
+            return response;
+          } catch (error) {
+            // Return only an allowlisted category, never the exception text.
+            const message = error instanceof Error ? error.message : '';
+            const category = /redirect/i.test(message) ? 'redirect failure'
+              : /not allowed|forbidden|blocked|denied|allowlist|egress|disallowed|restricted|policy/i.test(message) ? 'network policy restriction'
+              : /illegal invocation|incompatible receiver/i.test(message) ? 'runtime invocation error'
+              : /dns|enotfound|eai_again|resolve/i.test(message) ? 'DNS failure'
+              : /certificate|ssl|tls/i.test(message) ? 'TLS failure'
+              : /timeout|timed out/i.test(message) ? 'connection timeout'
+              : /connection reset|econnreset|connection refused|econnrefused/i.test(message) ? 'connection failure'
+              : 'unclassified network error';
+            upstreamFailure = `Could not reach the Yazio ${upstreamStage} endpoint from this hosting environment (${category}).`;
+            throw new Error('Yazio upstream request failed');
+          }
         } : async () => { throw new Error('Metadata requests cannot access Yazio'); },
         userAgent: env.YAZIO_USER_AGENT || undefined,
         redactDiagnostics: true,
@@ -124,14 +158,14 @@ export function createSitesWorker(fetchYazio?: typeof fetch) {
         // Never relay raw SDK or upstream error messages, which could contain
         // private values. Do not automatically retry potentially mutable tools.
         if (!record(result)) return rpcError(id, -32603, 'Unexpected MCP response');
-        if (method === 'tools/call' && record(result.result) && result.result.isError === true) return toolError(id, SAFE_TOOL_ERROR);
+        if (method === 'tools/call' && record(result.result) && result.result.isError === true) return toolError(id, safeFailure());
         if (record(result.error)) {
           const code = typeof result.error.code === 'number' ? result.error.code : -32603;
           return rpcError(id, code, code === -32602 ? 'Invalid tool arguments' : code === -32601 ? 'Unknown method or tool' : 'MCP request failed');
         }
         return json(result);
       } catch {
-        return method === 'tools/call' ? toolError(id, SAFE_TOOL_ERROR) : rpcError(id, -32603, 'MCP request failed');
+        return method === 'tools/call' ? toolError(id, safeFailure()) : rpcError(id, -32603, 'MCP request failed');
       } finally {
         await handler.close().catch(() => undefined);
       }

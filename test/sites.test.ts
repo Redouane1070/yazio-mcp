@@ -53,7 +53,7 @@ test('authenticated read calls the upstream API with private runtime credentials
     const url = new URL(String(input));
     const headers = new Headers(init?.headers);
     assert.equal(url.origin, 'https://yzapi.yazio.com');
-    assert.equal(init?.redirect, 'error');
+    assert.equal(init?.redirect, 'manual');
     requests.push({ path: url.pathname, method: init?.method ?? 'GET', data: init?.body ? JSON.parse(String(init.body)) : undefined, headers });
     if (url.pathname.endsWith('/oauth/token')) return json(token);
     return json({ id: 'mock-user', name: 'Mock User' });
@@ -95,6 +95,7 @@ test('upstream failures do not expose credentials or body in tool errors', async
   const response = await invoke(worker, 'tools/call', { name: 'get_user', arguments: {} });
   assert.equal(response.result.isError, true);
   assert.ok(!JSON.stringify(response).includes('PRIVATE_DIARY_CONTENT'));
+  assert.match(response.result.content[0].text, /data endpoint returned HTTP 500/);
   assert.ok(!JSON.stringify(response).includes('example-password'));
 });
 
@@ -132,4 +133,33 @@ test('create recipe uses the same upstream tool implementation and sends one rec
   assert.equal(writes.length, 1);
   assert.equal(writes[0].portion_count, 2);
   assert.equal(writes[0].nutrients['energy.energy'], 300);
+});
+
+
+test('authentication errors identify status without disclosing response bodies', async () => {
+  const worker = createSitesWorker(async () => json({ error: 'PRIVATE_TOKEN_ERROR' }, 401));
+  const response = await invoke(worker, 'tools/call', { name: 'get_user', arguments: {} });
+  assert.equal(response.result.isError, true);
+  assert.match(response.result.content[0].text, /authentication endpoint returned HTTP 401/);
+  assert.ok(!JSON.stringify(response).includes('PRIVATE_TOKEN_ERROR'));
+});
+
+test('network failures never disclose the original exception', async () => {
+  const worker = createSitesWorker(async () => { throw new Error('PRIVATE_NETWORK_DETAIL'); });
+  const response = await invoke(worker, 'tools/call', { name: 'get_user', arguments: {} });
+  assert.equal(response.result.isError, true);
+  assert.match(response.result.content[0].text, /Could not reach the Yazio authentication endpoint/);
+  assert.ok(!JSON.stringify(response).includes('PRIVATE_NETWORK_DETAIL'));
+});
+
+
+test('redirect responses are never followed and are reported by status', async () => {
+  const worker = createSitesWorker(async (_input, options) => {
+    assert.equal(options?.redirect, 'manual');
+    return new Response(null, { status: 302, headers: { Location: 'https://other.example.test/' } });
+  });
+  const response = await invoke(worker, 'tools/call', { name: 'get_user', arguments: {} });
+  assert.equal(response.result.isError, true);
+  assert.match(response.result.content[0].text, /authentication endpoint returned HTTP 302/);
+  assert.ok(!JSON.stringify(response).includes('other.example.test'));
 });
